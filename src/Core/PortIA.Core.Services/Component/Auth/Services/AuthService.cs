@@ -26,10 +26,16 @@ public class AuthService(
 
         var usuario = await unitOfWork.Usuarios.GetByEmailAsync(request.Email, ct);
 
-        if (usuario is null || !usuario.Vigente)
+        if (usuario is null)
         {
-            logger.LogWarning("Login fallido: usuario no existe o está inactivo (email={Email})", request.Email);
+            logger.LogWarning("Login fallido: usuario no existe (email={Email})", request.Email);
             return Result<LoginResponse>.Unauthorized(InvalidCredentialsMessage);
+        }
+
+        if (!usuario.Vigente)
+        {
+            logger.LogWarning("Login fallido: usuario desactivado (email={Email})", request.Email);
+            return Result<LoginResponse>.Unauthorized("Usuario desactivado.");
         }
 
         if (!passwordHasher.Verify(request.Password, usuario.PasswordHash))

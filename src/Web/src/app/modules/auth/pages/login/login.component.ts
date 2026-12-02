@@ -56,6 +56,10 @@ export class LoginComponent {
       },
       error: (err: HttpErrorResponse) => {
         this.cargando.set(false);
+        if (err.status === 401 && err.error?.detail === 'Usuario desactivado.') {
+          this.error.set('Usuario desactivado.');
+          return;
+        }
         this.error.set(
           err.status === 401
             ? 'Correo o contraseña incorrectos.'

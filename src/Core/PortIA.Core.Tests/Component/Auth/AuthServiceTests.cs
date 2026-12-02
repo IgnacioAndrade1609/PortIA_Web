@@ -93,6 +93,7 @@ public class AuthServiceTests
 
         Assert.False(result.IsSuccess);
         Assert.Equal(ResultStatus.Unauthorized, result.Status);
+        Assert.Equal("Usuario desactivado.", result.Error);
     }
 
     [Fact]
