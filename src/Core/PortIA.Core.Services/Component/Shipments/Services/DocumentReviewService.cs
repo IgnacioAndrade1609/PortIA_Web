@@ -18,7 +18,7 @@ public class DocumentReviewService(
     IValidator<ValidateDocumentRequest> validator,
     ILogger<DocumentReviewService> logger) : IDocumentReviewService
 {
-    private const string EstadoPendienteRevision = "PENDIENTE_REVISION";
+    private const string EstadoPendienteRevision = "NEEDS_REVIEW";
     private const string EstadoValidado = "VALIDADO";
     private const string AccionActualizar = "ACTUALIZAR";
     private static readonly string[] PrefijosPuerto = ["Puerto de ", "Puerto "];
