@@ -84,7 +84,7 @@ Todo el proyecto (código fuente y documentación) está unificado en este únic
 | [`src/Core/`](src/Core) | Orquestador central: ingesta, motor de reglas, notificaciones en tiempo real | .NET 10 / C# |
 | [`src/Agentes/`](src/Agentes) | Microservicios de IA: lectura de documentos e inspección portuaria | Python |
 | [`maquinasVirtuales/`](maquinasVirtuales) | Dockerfiles, `docker-compose.yml` y datos de prueba para levantar todo el sistema | Docker |
-| `Fase 1/`, `Fase 2/` | Documentación y evidencias del proyecto de título | Documentos |
+| `Fase 1/`, `Fase 2/`, `Fase 3/` | Documentación y evidencias del proyecto de título | Documentos |
 
 
 ---
@@ -108,7 +108,7 @@ Todo el proyecto (código fuente y documentación) está unificado en este únic
 
 - **Lenguaje:** Python
 - **Framework:** FastAPI
-- **Modelo de IA:** DeepSeek (extracción de entidades desde documentos)
+- **Modelo de IA:** modelo de lenguaje accedido mediante OpenRouter (configurable con la variable `LLM_MODEL`)
 - **Automatización web:** Playwright (scraping de terminales portuarios)
 - **Caché / idempotencia:** Redis
 
@@ -289,14 +289,13 @@ maquinasVirtuales/
 
 ## Metodología de trabajo del equipo
 
-El equipo trabaja bajo **Scrum**, con **sprints de dos semanas** a lo largo de las 16 semanas del proyecto. Dentro de cada sprint, y respetando siempre los principios de Clean Architecture, se prioriza entregar una funcionalidad completa de punta a punta (dominio + aplicación + infraestructura) por sobre avanzar capa por capa, para reducir el riesgo de integrar tarde el Core con los Agentes de IA.
+El equipo trabaja bajo **Scrum**, con **sprints de dos semanas** a lo largo de las 16 semanas del proyecto. Dentro de cada sprint, y respetando siempre la arquitectura N-Capas, se prioriza entregar una funcionalidad completa de punta a punta (dominio + aplicación + infraestructura) por sobre avanzar capa por capa, para reducir el riesgo de integrar tarde el Core con los Agentes de IA.
 
-- **Tablero de trabajo:** GitHub Projects (Kanban), con columnas *Backlog → En progreso → En revisión → Hecho*.
+- **Tablero de trabajo:** GitHub Projects (Kanban), con columnas *Task Web, Task Core y Task Agentes → Develop (en revisión) → Main (completado)*.
 - **Estrategia de ramas:**
   - `main`: rama bloqueada, nadie puede subir cambios directamente. Solo se actualiza mediante *pull request* (merge request) revisado y aprobado. Representa siempre la última versión estable, la que se presenta en el Capstone.
   - `develop`: también bloqueada, solo se actualiza mediante *pull request*. Es la versión más avanzada del proyecto, integrando lo que cada integrante va terminando; no necesariamente está 100% funcional en todo momento, pero esa es siempre la meta.
   - `feature/[nombre_rama]`: cada integrante trabaja obligatoriamente en su propia rama de funcionalidad (por ejemplo `feature/dashboard-semaforo` o `feature/scraping-strategy`), que luego se integra a `develop` mediante *pull request* revisado por al menos otro integrante del equipo.
-  - `tags`: al cierre de cada sprint se crea un *tag* sobre `develop` o `main` según corresponda, como una fotografía de la última versión funcional en ese punto del proyecto. Los tags no reciben cambios directos, son solo una marca de referencia en el tiempo.
 - **Entorno reproducible:** todo el stack se levanta con Docker Compose, evitando el clásico problema de "en mi máquina funciona".
 - **Seguimiento con el profesor guía:** revisiones periódicas de las decisiones de arquitectura más riesgosas (por ejemplo, la estrategia de scraping vs. Mock), documentadas y usadas como insumo para ajustar el diseño en conjunto.
 
@@ -304,7 +303,7 @@ El equipo trabaja bajo **Scrum**, con **sprints de dos semanas** a lo largo de l
 
 ## Documentación adicional
 
-La documentación extendida del proyecto (especificaciones de arquitectura, catálogo de casos de uso, storyboards, análisis de cumplimiento normativo) se encuentra en las carpetas `Fase 1/` y `Fase 2/` de este repositorio.
+La documentación extendida del proyecto (especificaciones de arquitectura, catálogo de casos de uso, storyboards, análisis de cumplimiento normativo) se encuentra en las carpetas `Fase 1/`, `Fase 2/` y `Fase 3/` de este repositorio.
 
 ---
 
