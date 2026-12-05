@@ -136,3 +136,44 @@ def test_campos_solo_espacios_se_tratan_como_ausentes():
     evento = a_evento(bl, shipment_id=1, document_id=2)
     assert evento.bl_number is None
     assert evento.container_number == ""
+
+
+@pytest.mark.parametrize(
+    "texto_obs, esperado_dem, esperado_det",
+    [
+        ("TRANSITO A BOLIVIA 14 DAYS FREE TIME DEMURRAGE", 14, None),
+        ("7 días libres de demurrage / 5 días libres de detention", 7, 5),
+        ("DEMURRAGE: 10 DAYS FREE, FREE DETENTION 6 DAYS", 10, 6),
+        ("TEMP CONTROL: +1°C (REEFER)", None, None),
+    ],
+)
+def test_dias_libres_respaldo_desde_observaciones(texto_obs, esperado_dem, esperado_det):
+    bl = BillOfLadingExtraido(
+        observations=_campo(texto_obs),
+        containers=[ContainerData(number=_campo("RFAU0113362"))],
+    )
+    evento = a_evento(bl, shipment_id=1, document_id=2)
+    assert evento.demurrage_free_days == esperado_dem
+    assert evento.detention_free_days == esperado_det
+
+
+def test_eta_en_formato_dd_mmm_yyyy_se_parsea(bl):
+    bl.eta = _campo("13-AUG-2026")
+    evento = a_evento(bl, shipment_id=1, document_id=2)
+    assert evento.eta is not None
+    assert evento.eta.strftime("%Y-%m-%d") == "2026-08-13"
+
+
+@pytest.mark.parametrize(
+    "crudo, esperado",
+    [
+        ("TGCU 512907-3", "TGCU5129073"),
+        ("TGCU 512907.3", "TGCU5129073"),
+        ("whsu 5132839", "WHSU5132839"),
+        ("NO-VALIDO", "NO-VALIDO"),
+    ],
+)
+def test_normaliza_numero_contenedor_de_ocr(crudo, esperado):
+    bl = BillOfLadingExtraido(containers=[ContainerData(number=_campo(crudo))])
+    evento = a_evento(bl, shipment_id=1, document_id=2)
+    assert evento.container_number == esperado

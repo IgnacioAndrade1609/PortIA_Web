@@ -5,7 +5,7 @@ using PortIA.Core.Services.Component.Shipments.DTOs;
 
 public class CreateShipmentRequestValidator : AbstractValidator<CreateShipmentRequest>
 {
-    private static readonly string[] AllowedExtensions = [".pdf", ".png", ".jpg", ".jpeg"];
+    private static readonly string[] AllowedExtensions = [".pdf", ".png", ".jpg", ".jpeg", ".webp"];
     private const long MaxFileSizeBytes = 10 * 1024 * 1024; // 10 MB
 
     public CreateShipmentRequestValidator()

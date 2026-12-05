@@ -20,10 +20,12 @@ Decisiones de esta implementación
 from __future__ import annotations
 
 import asyncio
+import base64
 import io
 import logging
 import os
 import threading
+import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -38,6 +40,7 @@ from agente_lector.extraction.llm_extractor import (
     extraer_bl_async,
 )
 from agente_lector.extraction.mapping import a_eventos
+from agente_lector.extraction.preprocesor.image_cleaner import SUAVE, limpiar_bytes
 from agente_lector.extraction.schemas import BillOfLadingExtraido, ReviewReason
 from shared.events import DataExtractedEvent, ExtractionStatus
 
@@ -167,7 +170,11 @@ def texto_documento(datos: bytes, nombre: str) -> str:
     nombre_efectivo = f"{Path(nombre).stem or 'documento'}{sufijo}"
 
     if sufijo in SUFIJOS_IMAGEN:
-        return _markdown_docling(datos, nombre_efectivo, usar_ocr=True, permitir_imagen=True)
+        texto_vision = _transcribir_imagen_vision(datos, sufijo)
+        if texto_vision:
+            return texto_vision
+        datos_limpios, _ = _limpiar_imagen_para_ocr(datos, sufijo)
+        return _markdown_docling(datos_limpios, nombre_efectivo, usar_ocr=True, permitir_imagen=True)
 
     paginas, nativo = _texto_nativo_pdf(datos)
     if paginas > MAX_PAGES:
@@ -241,8 +248,142 @@ def _texto_nativo_pdf(datos: bytes) -> tuple[int, str]:
 
 
 # ---------------------------------------------------------------------------
-# Docling (PDF escaneado e imágenes)
+# Preprocesado y OCR con Visión (imágenes) + respaldo Docling
 # ---------------------------------------------------------------------------
+_PROMPT_VISION_OCR = (
+    "Eres un motor OCR de alta precisión para documentos marítimos (Bill of Lading). "
+    "Transcribe literalmente TODO el texto visible en la imagen en formato Markdown limpio, "
+    "conservando encabezados, nombres de naviera/emisor, códigos de puerto entre corchetes "
+    "(como [CLIQQ], [CLARI], [ESVLC]), números de BL, folio, código de verificación, "
+    "números de contenedor, sellos, pesos, bultos, fechas y observaciones/remarks. "
+    "No resumas, no traduzcas y no inventes texto ilegible o censurado."
+)
+
+_MIME_POR_SUFIJO = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+    ".tiff": "image/tiff",
+    ".tif": "image/tiff",
+}
+
+
+def _limpiar_imagen_para_ocr(datos: bytes, sufijo: str) -> tuple[bytes, str]:
+    """Aplica limpieza suave (enderezado, iluminación, sombras) sin romper tablas ni tests."""
+    try:
+        resultado = limpiar_bytes(datos, SUAVE)
+        return resultado.a_bytes(".png"), ".png"
+    except Exception as exc:  # noqa: BLE001 - imagen sintética o formato no decodificable por OpenCV
+        logger.debug("limpieza de imagen omitida (%s); se usan bytes originales", type(exc).__name__)
+        return datos, sufijo
+
+
+def _transcribir_imagen_vision(datos: bytes, sufijo: str) -> str | None:
+    """Transcribe una imagen BL usando el modelo multimodal configurado (OpenRouter).
+
+    Evita timeouts de 120s y picos de CPU/RAM de EasyOCR+TableFormer en CPU, manteniendo
+    intacto el flujo posterior de extracción estructurada y grounding sobre el texto literal.
+    Devuelve ``None`` si no hay API key o si falla, para caer al respaldo de Docling.
+    """
+    if os.getenv("VISION_OCR_ENABLED", "true").strip().lower() in {"0", "false", "no", "off"}:
+        return None
+
+    api_key = (
+        os.getenv("LLM_API_KEY")
+        or os.getenv("OPENROUTER_API_KEY")
+        or os.getenv("API_KEY")
+        or ""
+    ).strip()
+    if not api_key:
+        return None
+
+    base_url = os.getenv("LLM_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
+    modelo_principal = os.getenv("VISION_OCR_MODEL") or os.getenv("LLM_MODEL", "openai/gpt-4o-mini")
+    respaldos = [
+        m.strip()
+        for m in os.getenv("LLM_MODEL_FALLBACK", "").split(",")
+        if m.strip() and m.strip() != modelo_principal
+    ]
+    modelos = [modelo_principal, *respaldos]
+    timeout = float(os.getenv("LLM_TIMEOUT", "120"))
+    intentos = max(1, int(os.getenv("LLM_MAX_RETRIES", "3")))
+    mime = _MIME_POR_SUFIJO.get(sufijo.lower(), "image/png")
+    b64 = base64.b64encode(datos).decode("ascii")
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+
+    for modelo in modelos:
+        payload = {
+            "model": modelo,
+            "temperature": 0,
+            "max_tokens": 2048,
+            "reasoning": {"enabled": False},
+            "messages": [
+                {"role": "system", "content": _PROMPT_VISION_OCR},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "Transcribe literalmente todo el texto de este Bill of Lading:"},
+                        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}", "detail": "high"}},
+                    ],
+                },
+            ],
+        }
+        for intento in range(intentos):
+            try:
+                resp = requests.post(f"{base_url}/chat/completions", json=payload, headers=headers, timeout=timeout)
+                if resp.status_code != 200:
+                    cuerpo_error = (resp.text or "")[:300]
+                    es_in_flight = resp.status_code == 402 and "in_flight_budget_exhausted" in cuerpo_error
+                    es_transitorio = resp.status_code in (408, 409, 425, 429) or resp.status_code >= 500 or es_in_flight
+                    if es_transitorio and intento + 1 < intentos:
+                        retry_after = resp.headers.get("Retry-After")
+                        try:
+                            espera = max(2.0, min(float(retry_after), 10.0)) if retry_after else float(2 * (intento + 1))
+                        except ValueError:
+                            espera = float(2 * (intento + 1))
+                        logger.warning(
+                            "Vision OCR devolvió HTTP %d (modelo=%s); reintento %d/%d en %.1fs",
+                            resp.status_code,
+                            modelo,
+                            intento + 2,
+                            intentos,
+                            espera,
+                        )
+                        time.sleep(espera)
+                        continue
+                    logger.warning("Vision OCR devolvió HTTP %d (modelo=%s)", resp.status_code, modelo)
+                    break
+
+                contenido = (
+                    resp.json()
+                    .get("choices", [{}])[0]
+                    .get("message", {})
+                    .get("content", "")
+                    or ""
+                ).strip()
+                if len(contenido) < 20:
+                    logger.warning(
+                        "Vision OCR devolvió texto insuficiente (%d chars, modelo=%s)",
+                        len(contenido),
+                        modelo,
+                    )
+                    break
+                logger.info("Vision OCR completado: modelo=%s chars=%d", modelo, len(contenido))
+                return contenido
+            except Exception as exc:  # noqa: BLE001 - cualquier fallo cae al respaldo local
+                logger.warning("Vision OCR falló (%s, modelo=%s)", type(exc).__name__, modelo)
+                break
+
+    logger.warning("Vision OCR no disponible tras intentar %s; se usa respaldo Docling", modelos)
+    return None
+
+
 def _markdown_docling(
     datos: bytes, nombre: str, *, usar_ocr: bool, permitir_imagen: bool
 ) -> str:
@@ -271,7 +412,7 @@ def _convertidor(usar_ocr: bool, permitir_imagen: bool) -> Any:
     opciones = PdfPipelineOptions()
     opciones.do_ocr = usar_ocr
     opciones.do_table_structure = True
-    opciones.table_structure_options.mode = TableFormerMode.ACCURATE
+    opciones.table_structure_options.mode = TableFormerMode.FAST
     opciones.table_structure_options.do_cell_matching = True
     opciones.do_picture_description = False
     opciones.generate_page_images = False

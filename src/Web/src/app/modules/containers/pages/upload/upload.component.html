@@ -11,9 +11,9 @@
     >
       <mat-icon>cloud_upload</mat-icon>
       <p>Arrastra aquí uno o varios documentos en PDF, PNG o JPG, o selecciona los archivos</p>
-      <input #fileInput type="file" accept="application/pdf,image/png,image/jpeg" multiple hidden (change)="onFileSelected($event)" />
+      <input #fileInput type="file" accept="application/pdf,image/png,image/jpeg,image/webp" multiple hidden (change)="onFileSelected($event)" />
       <button matButton="outlined" (click)="fileInput.click()">Seleccionar archivos</button>
-      <p class="pv-hint-text">Formato PDF, PNG o JPG, máximo 10 MB por archivo</p>
+      <p class="pv-hint-text">Formato PDF, PNG, JPG o WEBP, máximo 10 MB por archivo</p>
     </div>
   }
 

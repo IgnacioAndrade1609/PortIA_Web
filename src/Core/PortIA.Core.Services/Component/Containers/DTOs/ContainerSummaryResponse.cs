@@ -25,5 +25,6 @@ public record ContainerSummaryResponse(
     string? Estado,
     AssignedToDto? AssignedTo,
     TerminalDto? OriginTerminal,
-    TerminalDto? DestinationTerminal
+    TerminalDto? DestinationTerminal,
+    string? PortOfDestination = null
 );

@@ -1,6 +1,7 @@
 namespace PortIA.Core.Services.Component.Shipments.Services;
 
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -176,8 +177,9 @@ public class DocumentReviewService(
                 break;
             }
         }
-        // Algunos BL traen "Arica, Chile" o "San Antonio (Chile)"; basta con la ciudad.
-        ciudad = ciudad.Split(',')[0].Split('(')[0].Trim();
+        // Quita códigos entre corchetes estén al inicio ("[CLIQQ] - IQUIQUE, Chile") o al final ("Valparaíso [CLVAP]").
+        ciudad = Regex.Replace(ciudad, @"\[[^\]]*\]", " ").Trim(' ', '-', '·', '•', '|');
+        ciudad = ciudad.Split([',', '(', '·', '•', '|'])[0].Trim(' ', '-');
 
         var candidato = terminales.FirstOrDefault(t => t.NombreTerminal.Contains(ciudad, StringComparison.OrdinalIgnoreCase));
         return candidato?.Id;

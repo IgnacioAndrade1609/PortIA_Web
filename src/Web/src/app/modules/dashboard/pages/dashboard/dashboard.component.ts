@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { Router } from '@angular/router';
 import { MatTableModule } from '@angular/material/table';
@@ -37,6 +37,15 @@ export class DashboardComponent {
   private readonly containerService = inject(ContainerService);
   private readonly router = inject(Router);
   private readonly dialog = inject(MatDialog);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly refreshTimers: ReturnType<typeof setTimeout>[] = [];
+
+  constructor() {
+    this.destroyRef.onDestroy(() => {
+      for (const timer of this.refreshTimers) clearTimeout(timer);
+      this.refreshTimers.length = 0;
+    });
+  }
 
   private readonly todos = this.containerService.lista;
 
@@ -106,7 +115,12 @@ export class DashboardComponent {
     });
 
     dialogRef.afterClosed().subscribe(seSubieronArchivos => {
-      if (seSubieronArchivos) this.containerService.cargarContenedores();
+      if (!seSubieronArchivos) return;
+      this.containerService.cargarContenedores();
+      for (const delayMs of [6000, 14000, 25000]) {
+        const timer = setTimeout(() => this.containerService.cargarContenedores(), delayMs);
+        this.refreshTimers.push(timer);
+      }
     });
   }
 

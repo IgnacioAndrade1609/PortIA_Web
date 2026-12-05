@@ -48,7 +48,8 @@ public static class ContainerMapper
                 : null,
             DestinationTerminal: projection.IdTerminalLlegada.HasValue
                 ? new TerminalDto(projection.IdTerminalLlegada.Value, projection.TerminalLlegadaNombre ?? "N/A")
-                : null
+                : null,
+            PortOfDestination: projection.PuertoDestino
         );
     }
 

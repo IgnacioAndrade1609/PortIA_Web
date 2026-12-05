@@ -171,3 +171,47 @@ def test_pdf_sin_extension_usa_texto_nativo(monkeypatch):
     )
 
     assert pipeline.texto_documento(PDF, "documento") == "x" * 500
+
+
+def test_imagen_usa_vision_ocr_si_esta_disponible(monkeypatch):
+    monkeypatch.setattr(pipeline, "_transcribir_imagen_vision", lambda datos, sufijo: "BILL OF LADING TRANSCRITO")
+    monkeypatch.setattr(
+        pipeline, "_markdown_docling", lambda *a, **k: pytest.fail("no debe usar Docling cuando Vision responde")
+    )
+
+    assert pipeline.texto_documento(PNG, "bl.png") == "BILL OF LADING TRANSCRITO"
+
+
+def test_vision_ocr_reintenta_402_in_flight_budget(monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_MODEL", "google/gemini-3.1-flash-lite")
+    monkeypatch.setenv("LLM_MAX_RETRIES", "3")
+    monkeypatch.setattr(pipeline.time, "sleep", lambda _: None)
+
+    class Resp:
+        def __init__(self, status_code, text="", data=None, headers=None):
+            self.status_code = status_code
+            self.text = text
+            self._data = data or {}
+            self.headers = headers or {}
+
+        def json(self):
+            return self._data
+
+    respuestas = iter(
+        [
+            Resp(402, '{"error":{"metadata":{"reason":"in_flight_budget_exhausted"}}}', headers={"Retry-After": "2"}),
+            Resp(200, data={"choices": [{"message": {"content": "BILL OF LADING WAN HAI LINES 025D548019"}}]}),
+        ]
+    )
+    llamadas = []
+
+    def falso_post(url, json, headers, timeout):
+        llamadas.append(json["model"])
+        return next(respuestas)
+
+    monkeypatch.setattr(pipeline.requests, "post", falso_post)
+
+    texto = pipeline._transcribir_imagen_vision(PNG, ".png")
+    assert texto == "BILL OF LADING WAN HAI LINES 025D548019"
+    assert llamadas == ["google/gemini-3.1-flash-lite", "google/gemini-3.1-flash-lite"]

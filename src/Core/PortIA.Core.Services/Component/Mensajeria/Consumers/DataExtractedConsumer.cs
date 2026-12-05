@@ -1,4 +1,7 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using MassTransit;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -19,7 +22,8 @@ public class DataExtractedConsumer(
     private const string EstadoPendienteRevision = "PENDIENTE_REVISION";
     private const string EstadoCompleto = "COMPLETO";
 
-    private static readonly string[] PrefijosPuerto = ["Puerto de ", "Puerto "];
+    private static readonly string[] PrefijosPuerto = ["Puerto del ", "Puerto de ", "Puerto "];
+    private static readonly SemaphoreSlim NavieraLock = new(1, 1);
 
     public async Task Consume(ConsumeContext<DataExtracted> context)
     {
@@ -59,7 +63,10 @@ public class DataExtractedConsumer(
         documento.EstadoExtraccion = EstadoCompleto;
 
         var terminales = await unitOfWork.Terminales.Query().ToListAsync(context.CancellationToken);
-        var idTerminalLlegada = ResolveTerminalLlegadaId(evento.PortOfDestination, terminales);
+        var idTerminalLlegada = ResolveTerminalId(evento.PortOfDestination, terminales, "PuertoDestino");
+        var puertoOrigen = ExtraerValorRaw(evento.ExtractedDataRaw, "port_of_loading");
+        var idTerminalOrigen = ResolveTerminalId(puertoOrigen, terminales, "PuertoOrigen");
+        var idNaviera = await ResolveOrCreateNavieraIdAsync(evento.ShippingLine, context.CancellationToken);
 
         var idAnalista = await unitOfWork.CargasDocumentos.Query()
             .Where(c => c.Id == evento.ShipmentId)
@@ -70,12 +77,14 @@ public class DataExtractedConsumer(
         {
             IdCargaDocumentos = evento.ShipmentId,
             NumeroContainer = evento.ContainerNumber,
+            IdNaviera = idNaviera,
             PuertoDestino = evento.PortOfDestination,
             NumeroBl = evento.BlNumber,
             NombreForwarder = evento.ForwarderName,
             FechaLlegadaEstimada = evento.Eta,
             DiasLibresDemurrage = evento.DemurrageFreeDays ?? 0,
             DiasLibresDetention = evento.DetentionFreeDays ?? 0,
+            IdTerminalOrigen = idTerminalOrigen,
             IdTerminalLlegada = idTerminalLlegada,
             AsignadoA = idAnalista,
         };
@@ -101,15 +110,67 @@ public class DataExtractedConsumer(
         }
     }
 
-    private int? ResolveTerminalLlegadaId(string? puertoDestino, List<Terminal> terminales)
+    private async Task<int?> ResolveOrCreateNavieraIdAsync(string? shippingLine, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(puertoDestino))
+        if (string.IsNullOrWhiteSpace(shippingLine))
         {
-            logger.LogInformation("DataExtracted sin PuertoDestino, no se puede inferir terminal de llegada");
             return null;
         }
 
-        var ciudad = puertoDestino;
+        var query = unitOfWork.Navieras?.Query();
+        if (query is null)
+        {
+            return null;
+        }
+
+        await NavieraLock.WaitAsync(ct);
+        try
+        {
+            var nombreLimpio = shippingLine.Trim();
+            var normalizado = NormalizarTexto(nombreLimpio);
+            var navieras = await query.ToListAsync(ct);
+
+            var existente = navieras.FirstOrDefault(n =>
+                NormalizarTexto(n.NombreNaviera) == normalizado ||
+                (!string.IsNullOrWhiteSpace(n.CodigoNaviera) && NormalizarTexto(n.CodigoNaviera) == normalizado));
+
+            existente ??= navieras.FirstOrDefault(n =>
+                NormalizarTexto(n.NombreNaviera).Contains(normalizado, StringComparison.Ordinal) ||
+                normalizado.Contains(NormalizarTexto(n.NombreNaviera), StringComparison.Ordinal));
+
+            if (existente is not null)
+            {
+                return existente.Id;
+            }
+
+            var nueva = new Naviera
+            {
+                NombreNaviera = nombreLimpio,
+                Vigente = true,
+            };
+            await unitOfWork.Navieras!.AddAsync(nueva, ct);
+            await unitOfWork.SaveChangesAsync(ct);
+
+            logger.LogInformation("Naviera '{Naviera}' registrada automáticamente desde extracción IA (id={NavieraId})",
+                nueva.NombreNaviera, nueva.Id);
+
+            return nueva.Id;
+        }
+        finally
+        {
+            NavieraLock.Release();
+        }
+    }
+
+    private int? ResolveTerminalId(string? puerto, List<Terminal> terminales, string etiqueta)
+    {
+        if (string.IsNullOrWhiteSpace(puerto))
+        {
+            logger.LogInformation("DataExtracted sin {Etiqueta}, no se puede inferir terminal", etiqueta);
+            return null;
+        }
+
+        var ciudad = puerto.Trim();
         foreach (var prefijo in PrefijosPuerto)
         {
             if (ciudad.StartsWith(prefijo, StringComparison.OrdinalIgnoreCase))
@@ -118,26 +179,83 @@ public class DataExtractedConsumer(
                 break;
             }
         }
+        // Quita códigos entre corchetes estén al inicio ("[CLIQQ] - IQUIQUE, Chile") o al final ("Valparaíso [CLVAP]").
+        ciudad = Regex.Replace(ciudad, @"\[[^\]]*\]", " ").Trim(' ', '-', '·', '•', '|');
         // Algunos BL traen "Arica, Chile" o "San Antonio (Chile)"; basta con la ciudad.
-        ciudad = ciudad.Split(',')[0].Split('(')[0].Trim();
+        ciudad = ciudad.Split([',', '(', '·', '•', '|'])[0].Trim(' ', '-');
+        var ciudadNorm = NormalizarTexto(ciudad);
+
+        if (string.IsNullOrWhiteSpace(ciudadNorm))
+        {
+            return null;
+        }
 
         var candidatos = terminales
-            .Where(t => t.NombreTerminal.Contains(ciudad, StringComparison.OrdinalIgnoreCase))
+            .Where(t => NormalizarTexto(t.NombreTerminal).Contains(ciudadNorm, StringComparison.Ordinal) ||
+                        (!string.IsNullOrWhiteSpace(t.CodigoTerminal) && NormalizarTexto(t.CodigoTerminal) == ciudadNorm))
             .ToList();
 
         if (candidatos.Count == 0)
         {
-            logger.LogWarning("No se encontró terminal para PuertoDestino='{PuertoDestino}'", puertoDestino);
+            logger.LogWarning("No se encontró terminal para {Etiqueta}='{Puerto}' (ciudad='{Ciudad}')", etiqueta, puerto, ciudad);
             return null;
         }
 
         if (candidatos.Count > 1)
         {
             logger.LogWarning(
-                "PuertoDestino='{PuertoDestino}' coincide con {Count} terminales ({Codigos}); se usa el primero como heurística provisional",
-                puertoDestino, candidatos.Count, string.Join(",", candidatos.Select(c => c.CodigoTerminal)));
+                "{Etiqueta}='{Puerto}' coincide con {Count} terminales ({Codigos}); se usa el primero como heurística provisional",
+                etiqueta, puerto, candidatos.Count, string.Join(",", candidatos.Select(c => c.CodigoTerminal)));
         }
 
         return candidatos[0].Id;
+    }
+
+    private static string? ExtraerValorRaw(Dictionary<string, object>? raw, string clave)
+    {
+        if (raw is null || !raw.TryGetValue(clave, out var valor) || valor is null)
+        {
+            return null;
+        }
+
+        if (valor is string s)
+        {
+            return string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+        }
+
+        if (valor is JsonElement el)
+        {
+            if (el.ValueKind == JsonValueKind.String)
+            {
+                var str = el.GetString();
+                return string.IsNullOrWhiteSpace(str) ? null : str.Trim();
+            }
+            if (el.ValueKind == JsonValueKind.Object && el.TryGetProperty("value", out var prop) && prop.ValueKind == JsonValueKind.String)
+            {
+                var str = prop.GetString();
+                return string.IsNullOrWhiteSpace(str) ? null : str.Trim();
+            }
+        }
+
+        if (valor is IDictionary<string, object> dict && dict.TryGetValue("value", out var inner) && inner is string innerStr)
+        {
+            return string.IsNullOrWhiteSpace(innerStr) ? null : innerStr.Trim();
+        }
+
+        return null;
+    }
+
+    private static string NormalizarTexto(string texto)
+    {
+        var descompuesto = texto.Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(descompuesto.Length);
+        foreach (var ch in descompuesto)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark)
+            {
+                sb.Append(char.ToLowerInvariant(ch));
+            }
+        }
+        return sb.ToString().Normalize(NormalizationForm.FormC).Trim();
     }
 }

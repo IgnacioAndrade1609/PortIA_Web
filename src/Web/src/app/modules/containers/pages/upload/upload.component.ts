@@ -26,7 +26,7 @@ export class UploadComponent {
   readonly error = signal<string | null>(null);
   readonly resultados = signal<UploadedDocumentResult[]>([]);
 
-  private static readonly TiposPermitidos = ['application/pdf', 'image/png', 'image/jpeg'];
+  private static readonly TiposPermitidos = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'];
   private static readonly TamanoMaximoBytes = 10 * 1024 * 1024;
 
   onDragOver(event: DragEvent): void {

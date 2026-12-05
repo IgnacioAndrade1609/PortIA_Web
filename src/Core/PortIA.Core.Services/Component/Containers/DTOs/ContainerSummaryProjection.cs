@@ -25,5 +25,6 @@ public record ContainerSummaryProjection(
     string? Estado,
     int? AsignadoA,
     string? AsignadoANombre,
-    DateTimeOffset CreateAt
+    DateTimeOffset CreateAt,
+    string? PuertoDestino = null
 );

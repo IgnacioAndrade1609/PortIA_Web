@@ -35,6 +35,7 @@ export interface BackendContainer {
     id: number;
     name: string;
   } | null;
+  portOfDestination?: string | null;
 }
 
 export interface ContainerListItem {

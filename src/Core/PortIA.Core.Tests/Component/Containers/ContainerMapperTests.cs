@@ -114,4 +114,15 @@ public class ContainerMapperTests
 
         Assert.Equal("OK", response.RiskLevel);
     }
+
+    [Fact]
+    public void ToSummaryResponse_PreservesPortOfDestinationEvenWhenDestinationTerminalIsNull()
+    {
+        var projection = BuildProjection() with { PuertoDestino = "Guayaquil, Ecuador [ECGYE]" };
+
+        var response = projection.ToSummaryResponse(Umbrales);
+
+        Assert.Null(response.DestinationTerminal);
+        Assert.Equal("Guayaquil, Ecuador [ECGYE]", response.PortOfDestination);
+    }
 }

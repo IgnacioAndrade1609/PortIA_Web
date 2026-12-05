@@ -289,7 +289,12 @@ class OpenRouterClient:
 
         if respuesta.status_code >= 400:
             detalle = (respuesta.text or "")[:400]
-            transitorio = respuesta.status_code in _CODIGOS_TRANSITORIOS or respuesta.status_code >= 500
+            es_in_flight = respuesta.status_code == 402 and "in_flight_budget_exhausted" in detalle
+            transitorio = (
+                respuesta.status_code in _CODIGOS_TRANSITORIOS
+                or respuesta.status_code >= 500
+                or es_in_flight
+            )
             raise ErrorLLM(
                 f"openrouter {respuesta.status_code}: {detalle}",
                 transitorio=transitorio,

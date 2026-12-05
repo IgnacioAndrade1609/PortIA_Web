@@ -50,6 +50,12 @@ declaro".
 - `codigo_verificacion`: código impreso junto al folio (Chile, Servicio Nacional de Aduanas).
 - `bl_type`: modalidad de emisión (original, telex release, straight, order, to bearer).
 - `operacion`: importación, exportación o tránsito, **solo** si el documento lo indica.
+- `shipping_line`: nombre de la naviera o transportista marítimo emisor del BL. Suele aparecer
+  como título o logotipo principal en el encabezado superior del documento (p. ej. `MSC`,
+  `MAERSK`, `WAN HAI LINES LTD.`, `SCHENKERocean`, `TRANSOCEAN CHILE S.A.`, `MAGELLAN MARITIME`),
+  o en el campo `Emisor:` en BLs del Servicio Nacional de Aduanas de Chile (p. ej.
+  `IAN TAYLOR CHILE`, `ANDES LOGISTICS DE CHILE`). No lo dejes en `null` si aparece.
+- `forwarder_name`: agente de carga (`Forwarding Agent`, `Freight Forwarder`), solo si aparece.
 - Partes (`shipper`, `consignee`, `notify_party`, `also_notify`):
   - `nombre`: nombre o razón social.
   - `direccion`: dirección postal.
@@ -63,6 +69,10 @@ declaro".
   `gross_weight_unit`.
 - `eta`: fecha estimada de arribo **solo si el documento la trae**. Si no aparece, va `null`
   y `"eta"` en `campos_no_encontrados`.
+- `demurrage_free_days` y `detention_free_days`: días libres de demurrage o detention. Revisa
+  explícitamente la sección de **OBSERVACIONES / REMARKS** (p. ej. `14 DAYS FREE TIME DEMURRAGE`
+  o `7 días libres de demurrage`) y extrae el valor en su campo correspondiente además de
+  conservar la nota en `observations`.
 - `observations`: observaciones, instrucciones especiales y glosas del pie.
 
 ## Prohibido

@@ -17,6 +17,7 @@ public class DataExtractedConsumerTests
     private readonly IContainerRepository _containerRepository;
     private readonly IHitoRepository _hitoRepository;
     private readonly ITerminalRepository _terminalRepository;
+    private readonly INavieraRepository _navieraRepository;
     private readonly IDocumentoRepository _documentoRepository;
     private readonly ICargaDocumentosRepository _cargaRepository;
     private readonly IUnitOfWork _unitOfWork;
@@ -28,6 +29,13 @@ public class DataExtractedConsumerTests
         new() { Id = 1, CodigoTerminal = "STI", NombreTerminal = "San Antonio Terminal Internacional" },
         new() { Id = 2, CodigoTerminal = "TPS", NombreTerminal = "Terminal Pacífico Sur Valparaíso" },
         new() { Id = 3, CodigoTerminal = "DPW", NombreTerminal = "DP World San Antonio" },
+        new() { Id = 4, CodigoTerminal = "APMC", NombreTerminal = "APM Terminals Callao" },
+    ];
+
+    private static readonly List<Naviera> NavierasSeed =
+    [
+        new() { Id = 1, CodigoNaviera = "MSC", NombreNaviera = "MSC" },
+        new() { Id = 2, CodigoNaviera = "MAEU", NombreNaviera = "Maersk" },
     ];
 
     public DataExtractedConsumerTests()
@@ -35,12 +43,14 @@ public class DataExtractedConsumerTests
         _containerRepository = Substitute.For<IContainerRepository>();
         _hitoRepository = Substitute.For<IHitoRepository>();
         _terminalRepository = Substitute.For<ITerminalRepository>();
+        _navieraRepository = Substitute.For<INavieraRepository>();
         _documentoRepository = Substitute.For<IDocumentoRepository>();
 
         _unitOfWork = Substitute.For<IUnitOfWork>();
         _unitOfWork.Containers.Returns(_containerRepository);
         _unitOfWork.Hitos.Returns(_hitoRepository);
         _unitOfWork.Terminales.Returns(_terminalRepository);
+        _unitOfWork.Navieras.Returns(_navieraRepository);
         _unitOfWork.Documentos.Returns(_documentoRepository);
         _cargaRepository = Substitute.For<ICargaDocumentosRepository>();
         _unitOfWork.CargasDocumentos.Returns(_cargaRepository);
@@ -51,6 +61,12 @@ public class DataExtractedConsumerTests
             .Returns(new Documento { Id = 1, IdCargaDocumentos = 1, TipoDocumento = "BL", StorageUrl = "docs/a.pdf", HuellaHash = "hash" });
 
         SetTerminalesQueryResult(TerminalesSeed);
+        var navierasMock = NavierasSeed.BuildMockDbSet();
+        _navieraRepository.Query().Returns(navierasMock);
+        _navieraRepository
+            .AddAsync(Arg.Any<Naviera>(), Arg.Any<CancellationToken>())
+            .Returns(Task.CompletedTask)
+            .AndDoes(callInfo => callInfo.Arg<Naviera>().Id = 99);
 
         _containerRepository
             .AddAsync(Arg.Any<Container>(), Arg.Any<CancellationToken>())
@@ -115,6 +131,10 @@ public class DataExtractedConsumerTests
     [Theory]
     [InlineData("Puerto de Valparaíso", 2)]
     [InlineData("Valparaíso", 2)]
+    [InlineData("Valparaíso [CLVAP]", 2)]
+    [InlineData("Valparaiso [CLVAP]", 2)]
+    [InlineData("Valparaíso · [CLVAP]", 2)]
+    [InlineData("[CLVAP] - Valparaíso, Chile", 2)]
     public async Task Consume_WithUnambiguousPort_AssignsMatchingTerminal(string puertoDestino, int idTerminalEsperado)
     {
         var evento = BuildEvento() with { PortOfDestination = puertoDestino };
@@ -139,12 +159,52 @@ public class DataExtractedConsumerTests
     [Fact]
     public async Task Consume_WithUnknownPort_LeavesTerminalLlegadaNull()
     {
-        var evento = BuildEvento() with { PortOfDestination = "Puerto del Callao" };
+        var evento = BuildEvento() with { PortOfDestination = "Puerto de Rotterdam" };
 
         await _sut.Consume(BuildContext(evento));
 
         await _containerRepository.Received(1).AddAsync(
             Arg.Is<Container>(c => c.IdTerminalLlegada == null), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Consume_WithExistingShippingLine_AssignsNavieraId()
+    {
+        var evento = BuildEvento() with { ShippingLine = "MSC" };
+
+        await _sut.Consume(BuildContext(evento));
+
+        await _navieraRepository.DidNotReceive().AddAsync(Arg.Any<Naviera>(), Arg.Any<CancellationToken>());
+        await _containerRepository.Received(1).AddAsync(
+            Arg.Is<Container>(c => c.IdNaviera == 1), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Consume_WithNewShippingLine_CreatesNavieraAndAssignsId()
+    {
+        var evento = BuildEvento() with { ShippingLine = "TRANSOCEAN CHILE S.A." };
+
+        await _sut.Consume(BuildContext(evento));
+
+        await _navieraRepository.Received(1).AddAsync(
+            Arg.Is<Naviera>(n => n.NombreNaviera == "TRANSOCEAN CHILE S.A." && n.Vigente), Arg.Any<CancellationToken>());
+        await _containerRepository.Received(1).AddAsync(
+            Arg.Is<Container>(c => c.IdNaviera == 99), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Consume_WithPortOfLoadingInRaw_AssignsTerminalOrigenId()
+    {
+        var raw = new Dictionary<string, object>
+        {
+            ["port_of_loading"] = new Dictionary<string, object> { ["value"] = "Callao, Perú" },
+        };
+        var evento = BuildEvento() with { ExtractedDataRaw = raw };
+
+        await _sut.Consume(BuildContext(evento));
+
+        await _containerRepository.Received(1).AddAsync(
+            Arg.Is<Container>(c => c.IdTerminalOrigen == 4), Arg.Any<CancellationToken>());
     }
 
     [Fact]

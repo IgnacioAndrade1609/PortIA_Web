@@ -15,7 +15,7 @@ services:
       - ./db:/seeds:ro
 
   minio:
-    image: quay.io/minio/minio
+    image: pgsty/minio:latest
     container_name: portia-minio
     environment:
       MINIO_ROOT_USER: portia
@@ -56,7 +56,7 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=portia_db;Username=portia;Password=portia123"
       ConnectionStrings__RabbitMq: "amqp://guest:guest@rabbitmq:5672/"
-      Minio__Endpoint: "minio:9000"
+      Minio__Endpoint: "host.docker.internal:9000"
       Minio__AccessKey: "portia"
       Minio__SecretKey: "portia12345"
       Minio__WithSSL: "false"

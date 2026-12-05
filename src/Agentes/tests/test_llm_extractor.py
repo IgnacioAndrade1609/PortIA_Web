@@ -497,3 +497,27 @@ def test_config_sin_api_key_falla_claro(monkeypatch):
     with pytest.raises(ErrorLLM) as error:
         ConfigLLM.desde_entorno()
     assert "API key" in str(error.value)
+
+
+def test_http_402_in_flight_budget_es_transitorio(monkeypatch):
+    import requests as req
+
+    class Resp:
+        def __init__(self, status_code, text):
+            self.status_code = status_code
+            self.text = text
+
+    cliente = OpenRouterClient(_config())
+    monkeypatch.setattr(
+        req,
+        "post",
+        lambda *a, **k: Resp(402, '{"error":{"metadata":{"reason":"in_flight_budget_exhausted"}}}'),
+    )
+    with pytest.raises(ErrorLLM) as exc_transitorio:
+        cliente._post({"model": "test"})
+    assert exc_transitorio.value.transitorio is True
+
+    monkeypatch.setattr(req, "post", lambda *a, **k: Resp(402, '{"error":{"message":"insufficient credits"}}'))
+    with pytest.raises(ErrorLLM) as exc_permanente:
+        cliente._post({"model": "test"})
+    assert exc_permanente.value.transitorio is False

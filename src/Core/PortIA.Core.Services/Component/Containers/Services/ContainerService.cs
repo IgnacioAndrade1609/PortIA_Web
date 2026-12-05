@@ -78,7 +78,8 @@ public class ContainerService(
                 c.EstadoContainer != null ? c.EstadoContainer.Descripcion : null,
                 c.AsignadoA,
                 c.Asignado != null ? c.Asignado.NombreUsuario : null,
-                c.CreateAt
+                c.CreateAt,
+                c.PuertoDestino
             ))
             .ToListAsync(ct);
 

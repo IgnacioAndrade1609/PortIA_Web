@@ -43,15 +43,53 @@ def _entero(campo: CampoExtraido | None) -> int | None:
     return int(coincidencia.group()) if coincidencia else None
 
 
+def _dias_libres_desde_observaciones(observaciones: CampoExtraido | None, tipo: str) -> int | None:
+    """Respaldo determinista: extrae días libres de demurrage/detention desde ``observations``.
+
+    Soporta glosas frecuentes en BL reales y sintéticos, por ejemplo:
+    ``"14 DAYS FREE TIME DEMURRAGE"``, ``"DEMURRAGE: 10 DAYS FREE"``,
+    ``"7 días libres de demurrage"``, ``"FREE DETENTION 5 DAYS"``.
+    """
+    texto = _texto(observaciones)
+    if texto is None:
+        return None
+
+    patrones = (
+        rf"(\d+)\s*(?:days?|d[ií]as?)\s*(?:free(?:\s+time)?|libres?)\s*(?:of\s+|de\s+|for\s+)?{tipo}",
+        rf"{tipo}\s*[:\-]?\s*(\d+)\s*(?:days?|d[ií]as?)",
+        rf"(?:free(?:\s+time)?|libres?)\s*(?:of\s+|de\s+)?{tipo}\s*[:\-]?\s*(\d+)\s*(?:days?|d[ií]as?)?",
+    )
+    for patron in patrones:
+        match = re.search(patron, texto, flags=re.IGNORECASE)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+_FORMATOS_FECHA_ADICIONALES = (
+    "%d-%b-%Y",
+    "%d %b %Y",
+    "%d/%m/%Y",
+    "%d-%m-%Y",
+    "%Y/%m/%d",
+)
+
+
 def _fecha(campo: CampoExtraido | None) -> datetime | None:
-    """Fecha ISO 8601 del valor, o ``None`` si no es parseable."""
+    """Fecha ISO 8601 (o formatos habituales de BL como ``13-AUG-2026``), o ``None``."""
     texto = _texto(campo)
     if texto is None:
         return None
     try:
         return datetime.fromisoformat(texto)
     except ValueError:
-        return None
+        pass
+    for fmt in _FORMATOS_FECHA_ADICIONALES:
+        try:
+            return datetime.strptime(texto, fmt)
+        except ValueError:
+            continue
+    return None
 
 
 def _confianzas(dato) -> list[float]:
@@ -73,6 +111,19 @@ def _confianza_agregada(bl: BillOfLadingExtraido) -> float:
     return round(sum(valores) / len(valores), 2)
 
 
+_PATRON_ISO_6346 = re.compile(r"^[A-Z]{4}\d{7}$")
+
+
+def _normalizar_contenedor(valor: str | None) -> str | None:
+    """Normaliza ``TGCU 512907-3`` o ``TGCU 512907.3`` a ``TGCU5129073`` si cumple ISO 6346."""
+    if not valor:
+        return None
+    compacto = re.sub(r"[\s\-\.]", "", valor).upper()
+    if _PATRON_ISO_6346.match(compacto):
+        return compacto
+    return valor
+
+
 def a_eventos(
     bl: BillOfLadingExtraido,
     *,
@@ -91,15 +142,27 @@ def a_eventos(
         "shipping_line": _texto(bl.shipping_line),
         "port_of_destination": _texto(bl.port_of_discharge),
         "eta": _fecha(bl.eta),
-        "demurrage_free_days": _entero(bl.demurrage_free_days),
-        "detention_free_days": _entero(bl.detention_free_days),
+        "demurrage_free_days": (
+            _entero(bl.demurrage_free_days)
+            if _entero(bl.demurrage_free_days) is not None
+            else _dias_libres_desde_observaciones(bl.observations, "demurrage")
+        ),
+        "detention_free_days": (
+            _entero(bl.detention_free_days)
+            if _entero(bl.detention_free_days) is not None
+            else _dias_libres_desde_observaciones(bl.observations, "detention")
+        ),
         "forwarder_name": _texto(bl.forwarder_name),
         "extracted_data_raw": bl.model_dump(mode="json"),
         "confidence": confidence if confidence is not None else _confianza_agregada(bl),
         "extraction_status": extraction_status,
     }
 
-    numeros = [numero for numero in (_texto(contenedor.number) for contenedor in bl.containers) if numero]
+    numeros = [
+        numero
+        for numero in (_normalizar_contenedor(_texto(contenedor.number)) for contenedor in bl.containers)
+        if numero
+    ]
     if not numeros:
         return [DataExtractedEvent(container_number="", **base)]
     return [DataExtractedEvent(container_number=numero, **base) for numero in numeros]
