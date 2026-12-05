@@ -155,6 +155,8 @@ En Windows PowerShell usa `Copy-Item agentes.env.example agentes.env`.
 
 Abre `maquinasVirtuales/agentes.env` y completa `LLM_API_KEY=` con tu key de OpenRouter.
 
+
+
 **3. Construir y levantar todo**
 
 Estando dentro de la carpeta `maquinasVirtuales/`:
@@ -284,6 +286,40 @@ maquinasVirtuales/
     ├── Dockerfile
     └── nginx.conf
 ```
+
+**Configurar notificaciones reales por Correo y Telegram**
+
+El archivo `AppSettings.json` del Core tampoco se sube al repositorio (por seguridad está en `.gitignore`). Si quieres que el envío de correos (SMTP) y mensajes de Telegram funcione de verdad en lugar de fallar o quedar simulado, crea tu copia local desde la plantilla antes de levantar el proyecto:
+
+```bash
+cp src/Core/PortIA.Core.Configuration/Configure/AppSettings.Example.json src/Core/PortIA.Core.Configuration/Configure/AppSettings.json
+```
+
+En Windows PowerShell:
+
+```powershell
+Copy-Item src\Core\PortIA.Core.Configuration\Configure\AppSettings.Example.json src\Core\PortIA.Core.Configuration\Configure\AppSettings.json
+```
+
+Luego abre `src/Core/PortIA.Core.Configuration/Configure/AppSettings.json` y completa únicamente las credenciales de mensajería:
+
+```json
+  "Email": {
+    "SmtpHost": "smtp.gmail.com",
+    "SmtpPort": 587,
+    "UseSsl": true,
+    "SenderAddress": "tu-correo@gmail.com",
+    "SenderName": "PortIA Notificaciones",
+    "ApiKey": "tu-contrasena-de-aplicacion"
+  },
+  "Telegram": {
+    "BotToken": "tu-token-de-botfather"
+  }
+```
+
+- **Correo (`Email`):** si usas Gmail, `ApiKey` corresponde a una *Contraseña de aplicación* (App Password) de la cuenta configurada en `SenderAddress`.
+- **Telegram (`Telegram`):** `BotToken` es el token generado con `@BotFather`. Si queda vacío, el Core solo simulará el envío en los logs.
+- Si corres el proyecto con Docker, recuerda reconstruir el contenedor del Core (`docker compose up -d --build core`) después de crear o editar `AppSettings.json` para que tome los cambios.
 
 ---
 
