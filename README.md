@@ -139,7 +139,7 @@ Todo el código (Web, Core y Agentes) vive en este único repositorio. La forma 
 ```bash
 git clone https://github.com/IgnacioAndrade1609/PortIA_Web.git
 cd PortIA_Web
-git checkout develop
+git checkout main
 ```
 
 **2. Crear el archivo de configuración de los agentes**
